@@ -867,7 +867,10 @@ impl Engine {
                     job.set_status(Status::QuotaWait);
                     while now_secs() < job.quota_until.load(Relaxed) {
                         if job.stopped() {
-                            return Err("paused".into());
+                            if job.ctrl.load(Relaxed) == PAUSE {
+                                job.set_status(Status::Paused);
+                            }
+                            return Ok(());
                         }
                         thread::sleep(Duration::from_millis(500));
                     }
@@ -915,8 +918,12 @@ impl Engine {
                             let t0 = t_start.elapsed();
                             if wait(Duration::from_millis(2300)) {
                                 let dt = (t_start.elapsed() - t0).as_secs_f64();
-                                let bps = (job.done_bytes.load(Relaxed).saturating_sub(d0)) as f64 / dt;
-                                job.baseline.store(bps as u64, Relaxed);
+                                let got = job.done_bytes.load(Relaxed).saturating_sub(d0);
+                                let bps = got as f64 / dt;
+                                // only a clean measurement counts: enough data and no quota pause in the middle
+                                if got >= 256 * 1024 && job.quota_until.load(Relaxed) <= now_secs() {
+                                    job.baseline.store(bps as u64, Relaxed);
+                                }
                             }
                         }
                         ramp.store(true, Relaxed);
@@ -937,7 +944,8 @@ impl Engine {
         let elapsed = t_start.elapsed().as_secs_f64();
         let base = job.baseline.load(Relaxed) as f64;
         let boost = (base > 0.0 && elapsed > 0.0)
-            .then(|| ((job.done_bytes.load(Relaxed).saturating_sub(b_start)) as f64 / elapsed / base) as f32);
+            .then(|| ((job.done_bytes.load(Relaxed).saturating_sub(b_start)) as f64 / elapsed / base) as f32)
+            .filter(|b| *b <= workers as f32 + 1.0);
         job.conns.store(0, Relaxed);
         let mut st = st.into_inner().unwrap();
         st.save(&statep, true);
@@ -1045,6 +1053,7 @@ impl Engine {
                     }
                     Err(UnitErr::Quota(secs)) => {
                         job.quota_until.fetch_max(now_secs() + secs, Relaxed);
+                        job.baseline.store(0, Relaxed); // a paused download is not a fair comparison
                         queue.lock().unwrap().push_front(i);
                         continue 'outer;
                     }
@@ -1058,6 +1067,7 @@ impl Engine {
                             Ok(nu) => *url.write().unwrap() = nu,
                             Err(UnitErr::Quota(secs)) => {
                                 job.quota_until.fetch_max(now_secs() + secs, Relaxed);
+                                job.baseline.store(0, Relaxed);
                                 queue.lock().unwrap().push_front(i);
                                 continue 'outer;
                             }

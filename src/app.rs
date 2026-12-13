@@ -359,13 +359,14 @@ impl App {
         let (mut sp, mut base) = (0.0, 0.0);
         for j in jobs {
             let b = j.baseline.load(Relaxed) as f64;
-            if b > 0.0 && j.active.load(Relaxed) {
+            if b > 0.0 && j.active.load(Relaxed) && j.snapshot().status == Status::Running {
                 sp += self.tracks.get(&j.id()).map(|t| t.speed).unwrap_or(0.0);
                 base += b;
             }
         }
-        let boost = (base > 0.0).then(|| sp / base);
-        let done_boosts: Vec<f32> = jobs.iter().filter_map(|j| j.snapshot().boost).collect();
+        // more than 40× is never real (32 connections at most): hide it rather than show nonsense
+        let boost = (base > 0.0).then(|| sp / base).filter(|b| *b <= 40.0);
+        let done_boosts: Vec<f32> = jobs.iter().filter_map(|j| j.snapshot().boost).filter(|b| *b <= 40.0).collect();
         let avg_done = (!done_boosts.is_empty()).then(|| done_boosts.iter().sum::<f32>() / done_boosts.len() as f32);
 
         card(ui, |ui| {
@@ -384,16 +385,17 @@ impl App {
                         _ => ("⚡ many connections at once".to_string(), OVERLAY),
                     };
                     ui.label(RichText::new(txt).size(17.0).color(col));
-                    ui.label(
-                        RichText::new(format!(
+                    let total = if s.total_files == 0 {
+                        "Finished downloads add up here".to_string()
+                    } else {
+                        format!(
                             "{} downloaded so far in {} file{}",
                             fmt_bytes(s.total_bytes),
                             s.total_files,
                             if s.total_files == 1 { "" } else { "s" }
-                        ))
-                        .size(14.0)
-                        .color(SUBTEXT),
-                    );
+                        )
+                    };
+                    ui.label(RichText::new(total).size(14.0).color(SUBTEXT));
                 });
             });
         });
@@ -467,7 +469,8 @@ impl App {
         let conns = job.conns.load(Relaxed);
         let (bar, _) = status_color(r.status);
 
-        let resp = egui::Frame::none()
+        let mut name_menu: Option<egui::Response> = None;
+        egui::Frame::none()
             .fill(MANTLE)
             .rounding(Rounding::same(12.0))
             .stroke(Stroke::new(1.0_f32, SURFACE0))
@@ -478,9 +481,14 @@ impl App {
                     badge(ui, &r.service);
                     ui.add_space(4.0);
                     let name_w = ui.available_width() - 190.0;
-                    ui.allocate_ui(vec2(name_w.max(80.0), 24.0), |ui| {
-                        ui.add(egui::Label::new(RichText::new(&r.name).size(17.0).color(TEXT)).truncate());
-                    });
+                    // right-click on the name opens the menu (a menu on the whole card
+                    // would sit on top of the buttons and swallow their clicks)
+                    let name_resp = ui
+                        .allocate_ui(vec2(name_w.max(80.0), 24.0), |ui| {
+                            ui.add(egui::Label::new(RichText::new(&r.name).size(17.0).color(TEXT)).truncate().sense(Sense::click()))
+                        })
+                        .inner;
+                    name_menu = Some(name_resp);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.job_buttons(ui, job, &r));
                 });
                 ui.add_space(6.0);
@@ -488,9 +496,9 @@ impl App {
                 ui.add_space(6.0);
                 let line = self.status_line(job, &r, done, speed, frac, conns);
                 ui.label(RichText::new(line.0).size(14.5).color(line.1));
-            })
-            .response;
+            });
 
+        let Some(resp) = name_menu else { return };
         resp.context_menu(|ui| {
             if ui.button("📋 Copy link").clicked() {
                 if let Some(c) = self.clipboard.as_mut() {
@@ -595,7 +603,7 @@ impl App {
                     s += &format!("  ·  {conns} connections");
                 }
                 let base = job.baseline.load(Relaxed) as f64;
-                if base > 0.0 && speed / base >= 1.15 {
+                if base > 0.0 && speed / base >= 1.15 && speed / base <= 40.0 {
                     s += &format!("  ·  ⚡ {:.1}×", speed / base);
                 }
                 (s, TEXT)
@@ -611,7 +619,7 @@ impl App {
                 if r.verified == Some(true) {
                     s += " · verified";
                 }
-                if let Some(b) = r.boost.filter(|b| *b >= 1.15) {
+                if let Some(b) = r.boost.filter(|b| (1.15..=40.0).contains(b)) {
                     s += &format!(" · ⚡ {:.1}× faster than your browser", b);
                 }
                 if let Some(dir) = r.path.parent().and_then(|p| p.file_name()) {

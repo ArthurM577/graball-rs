@@ -1,6 +1,6 @@
 [package]
 name = "graball"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Download anything, fast. A tiny Rust download manager for MEGA (files and folders), Gofile, Pixeldrain, MediaFire, Google Drive, Dropbox, YouTube and direct links."
 license = "MIT"
