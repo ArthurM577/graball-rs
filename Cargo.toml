@@ -1,0 +1,44 @@
+[package]
+name = "graball"
+version = "0.1.0"
+edition = "2021"
+description = "Download anything, fast. A tiny Rust download manager for MEGA (files and folders), Gofile, Pixeldrain, MediaFire, Google Drive, Dropbox, YouTube and direct links."
+license = "MIT"
+repository = "https://github.com/ArthurM577/graball-rs"
+keywords = ["downloader", "mega", "download-manager", "gofile", "yt-dlp"]
+categories = ["command-line-utilities", "network-programming"]
+readme = "README.md"
+build = "build.rs"
+default-run = "graball"
+
+[features]
+default = ["gui"]
+# OpenGL: measured 84 MB of memory on Windows, against 476 MB with wgpu/DX12
+gui = ["dep:eframe", "dep:arboard", "dep:rfd"]
+
+[dependencies]
+aes = "0.8"
+ctr = "0.9"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2.10", default-features = false, features = ["tls", "json"] }
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"], optional = true }
+arboard = { version = "3", default-features = false, optional = true }
+rfd = { version = "0.15", default-features = false, optional = true }
+[build-dependencies]
+winresource = "0.1"
+
+[[bin]]
+name = "graball"
+path = "src/main.rs"
+
+[[bin]]
+name = "graball-cli"
+path = "src/bin/graball-cli.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
